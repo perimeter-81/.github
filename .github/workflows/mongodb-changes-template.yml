@@ -1,0 +1,105 @@
+# MongoDB Toolbelt - Caller Workflow Template
+#
+# USAGE: Copy this file to .github/workflows/mongodb-changes.yml in each R&D repo.
+#
+# Prerequisites:
+#   1. config/acronym-mappings.json must exist in the repo root
+#   2. db/<cluster>/<collection>/<phase>/ directory structure must exist
+#   3. Org-level secrets must be configured:
+#      - TOOLBELT_CLUSTER_<CLUSTERNAME_UPPERCASE>  (one per cluster)
+#      - SLACK_WEBHOOK_URL                          (optional)
+#   4. GitHub Environments must be configured:
+#      - "production" (with required reviewers for approval gate)
+#      - "staging"    (no gate)
+#
+# Trigger:
+#   Fires on push/PR when any file under db/**/init|indexes|seeding|migration/ changes.
+#   PRs trigger dry-run only (no actual deployment).
+#   Pushes to main trigger full deployment.
+#
+# Secret naming convention:
+#   Cluster dir name → secret name
+#   atlas-main        → TOOLBELT_CLUSTER_ATLAS_MAIN
+#   atlas-secondary   → TOOLBELT_CLUSTER_ATLAS_SECONDARY
+#   prod-a            → TOOLBELT_CLUSTER_PROD_A
+
+name: MongoDB Toolbelt - Apply DB Changes
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'db/**/init/**'
+      - 'db/**/indexes/**'
+      - 'db/**/seeding/**'
+      - 'db/**/migration/**'
+  pull_request:
+    branches:
+      - main
+      - master
+    paths:
+      - 'db/**/init/**'
+      - 'db/**/indexes/**'
+      - 'db/**/seeding/**'
+      - 'db/**/migration/**'
+
+jobs:
+  # ── Step 1: Detect which db/ paths changed ─────────────────────────────────
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix:      ${{ steps.detect.outputs.MATRIX }}
+      has-changes: ${{ steps.detect.outputs.HAS_CHANGES }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0    # required for accurate diff on PRs
+
+      - name: Get changed files in db/ directory
+        id: changed-files
+        uses: tj-actions/changed-files@v42
+        with:
+          files: |
+            db/**/init/**
+            db/**/indexes/**
+            db/**/seeding/**
+            db/**/migration/**
+          json: true
+          escape_json: false
+
+      - name: Build deployment matrix
+        id: detect
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/detect_changes@main
+        with:
+          CHANGED_FILES: ${{ steps.changed-files.outputs.all_changed_files }}
+
+  # ── Step 2: Deploy (one call per matrix entry) ─────────────────────────────
+  #
+  # Each matrix entry = {cluster, collection, phase} from the changed files.
+  # Multiple entries run in parallel with fail-fast: false so a failure in
+  # one cluster/collection does not abort sibling deployments.
+  mongodb-deploy:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.has-changes == 'true'
+    strategy:
+      matrix: ${{ fromJson(needs.detect-changes.outputs.matrix) }}
+      fail-fast: false
+    uses: perimeter-81/.github/.github/workflows/mongodb-toolbelt-deploy.yml@main
+    with:
+      # Environment mapping: main/master branch → production, everything else → staging
+      # Adjust this mapping to match your branching strategy.
+      environment: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && 'production' || 'staging' }}
+      cluster:     ${{ matrix.cluster }}
+      collection:  ${{ matrix.collection }}
+      phase:       ${{ matrix.phase }}
+      # PRs = dry-run only (evaluate, no deploy)
+      dry-run:     ${{ github.event_name == 'pull_request' }}
+      pr-number:   ${{ github.event.pull_request.number || '' }}
+      repo-name:   ${{ github.repository }}
+      run-url:     ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # Set require-approval: true to enable manual approval gate for production
+      require-approval: false
+    secrets: inherit

@@ -1,0 +1,350 @@
+# MongoDB Toolbelt - Reusable Deployment Workflow
+#
+# Called by R&D repos via `uses: perimeter-81/.github/.github/workflows/mongodb-toolbelt-deploy.yml@main`
+#
+# Orchestrates the full MongoDB change lifecycle for a single cluster/collection/phase:
+#   1. setup      - install mongosh + mongodb-toolbelt
+#   2. evaluate   - dry-run (+ PR validation on PRs)
+#   3. approval   - optional manual gate (GitHub Environment)
+#   4. deploy     - actual deployment
+#   5. rollback   - auto-rollback on migration failure
+#   6. notify     - Slack notification
+#
+# Secret naming convention for MongoDB connection strings:
+#   TOOLBELT_CLUSTER_<CLUSTERNAME_UPPERCASE_WITH_UNDERSCORES>
+#   Examples:
+#     db/atlas-main  → TOOLBELT_CLUSTER_ATLAS_MAIN
+#     db/atlas-eu    → TOOLBELT_CLUSTER_ATLAS_EU
+#     db/prod-a      → TOOLBELT_CLUSTER_PROD_A
+
+name: MongoDB Toolbelt - Deploy (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      # ── Required ──────────────────────────────────────────────────────────
+      environment:
+        description: 'Target environment (e.g. production, staging, development)'
+        required: true
+        type: string
+      cluster:
+        description: 'Cluster name — must match db/<cluster>/ directory name in the calling repo'
+        required: true
+        type: string
+      collection:
+        description: 'Collection name — must match db/<cluster>/<collection>/ directory name'
+        required: true
+        type: string
+      phase:
+        description: 'Deployment phase: init | indexes | seeding | migration'
+        required: true
+        type: string
+
+      # ── Optional ──────────────────────────────────────────────────────────
+      dry-run:
+        description: 'Evaluate only — no actual changes applied (auto-set to true on PRs)'
+        required: false
+        type: boolean
+        default: false
+      pr-number:
+        description: 'PR number for posting evaluation comments (PR flows only)'
+        required: false
+        type: string
+        default: ''
+      repo-name:
+        description: 'Calling repository in org/repo format (used in Slack notification)'
+        required: false
+        type: string
+        default: ''
+      run-url:
+        description: 'URL to the calling workflow run (used in PR comment and Slack notification)'
+        required: false
+        type: string
+        default: ''
+      toolbelt-version:
+        description: 'Branch/tag/commit of mongodb-toolbelt to install'
+        required: false
+        type: string
+        default: 'main'
+      require-approval:
+        description: >
+          Require manual approval before deploying.
+          Uses GitHub Environments — configure reviewers in the org/repo environment settings.
+        required: false
+        type: boolean
+        default: false
+
+    secrets:
+      SLACK_WEBHOOK_URL:
+        description: 'Slack incoming webhook URL for deployment notifications'
+        required: false
+      # All TOOLBELT_CLUSTER_* secrets are passed via `secrets: inherit` from the caller workflow.
+      # No explicit secret declarations needed here — they are available to all steps via env injection.
+
+jobs:
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # Job 1: SETUP
+  # Installs mongosh + mongodb-toolbelt. Verifies repo structure prerequisites.
+  # Computes the dynamic secret name for the MongoDB connection string.
+  # ════════════════════════════════════════════════════════════════════════════
+  setup:
+    name: "Setup | ${{ inputs.cluster }}/${{ inputs.collection }}/${{ inputs.phase }}"
+    runs-on: ubuntu-latest
+    outputs:
+      cluster-secret-name: ${{ steps.secret-name.outputs.name }}
+    steps:
+      - name: Checkout calling repository
+        uses: actions/checkout@v4
+
+      - name: Install mongosh + mongodb-toolbelt
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/setup@feat/mongodb-toolbelt-actions
+        with:
+          TOOLBELT_VERSION: ${{ inputs.toolbelt-version }}
+
+      - name: Compute cluster secret name
+        id: secret-name
+        run: |
+          # Transform: atlas-main → TOOLBELT_CLUSTER_ATLAS_MAIN
+          SECRET_NAME=$(echo "TOOLBELT_CLUSTER_${{ inputs.cluster }}" \
+            | tr '[:lower:]' '[:upper:]' \
+            | tr '-' '_' \
+            | tr '.' '_')
+          echo "name=${SECRET_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "Cluster secret name: ${SECRET_NAME}"
+        shell: bash
+
+      - name: Verify config/acronym-mappings.json exists
+        run: |
+          if [ ! -f "./config/acronym-mappings.json" ]; then
+            echo "::error::Missing required file: config/acronym-mappings.json"
+            echo "This file is required by mongodb-toolbelt."
+            echo "See: https://github.com/perimeter-81/mongodb-toolbelt#configuration"
+            exit 1
+          fi
+          echo "✓ config/acronym-mappings.json found"
+        shell: bash
+
+      - name: Verify db/ target path exists
+        run: |
+          TARGET="db/${{ inputs.cluster }}/${{ inputs.collection }}/${{ inputs.phase }}"
+          if [ ! -d "$TARGET" ]; then
+            echo "::warning::Target directory not found: $TARGET"
+            echo "The file may have been deleted in this commit. Proceeding."
+          else
+            echo "✓ Target directory verified: $TARGET"
+          fi
+        shell: bash
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # Job 2: EVALUATE
+  # Runs toolbelt validate (PR only) + toolbelt deploy --dry-run (all flows).
+  # Posts/updates a PR comment with results. Fails if dry-run fails.
+  # ════════════════════════════════════════════════════════════════════════════
+  evaluate:
+    name: "Evaluate | ${{ inputs.cluster }}/${{ inputs.collection }}/${{ inputs.phase }}"
+    runs-on: ubuntu-latest
+    needs: setup
+    outputs:
+      passed: ${{ steps.evaluate.outputs.EVALUATE_PASSED }}
+    steps:
+      - name: Checkout calling repository
+        uses: actions/checkout@v4
+
+      - name: Install mongosh + mongodb-toolbelt
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/setup@feat/mongodb-toolbelt-actions
+        with:
+          TOOLBELT_VERSION: ${{ inputs.toolbelt-version }}
+
+      - name: Run evaluation (validate + dry-run)
+        id: evaluate
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/evaluate@feat/mongodb-toolbelt-actions
+        with:
+          ENVIRONMENT:  ${{ inputs.environment }}
+          CLUSTER:      ${{ inputs.cluster }}
+          COLLECTION:   ${{ inputs.collection }}
+          PHASE:        ${{ inputs.phase }}
+          PR_NUMBER:    ${{ inputs.pr-number }}
+          RUN_URL:      ${{ inputs.run-url }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          ${{ needs.setup.outputs.cluster-secret-name }}: ${{ secrets[needs.setup.outputs.cluster-secret-name] }}
+
+      - name: Upload rollback scripts as artifacts (PR only)
+        if: inputs.pr-number != '' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rollback-${{ inputs.cluster }}-${{ inputs.collection }}-${{ inputs.phase }}-pr${{ inputs.pr-number }}
+          path: db/**/migration/rollbacks/*.js
+          if-no-files-found: ignore
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # Job 3: APPROVAL GATE (optional)
+  # Pauses execution for manual approval before production deployments.
+  # Configure required reviewers in GitHub Environments settings.
+  # ════════════════════════════════════════════════════════════════════════════
+  approval-gate:
+    name: "Approval Gate | ${{ inputs.environment }}"
+    runs-on: ubuntu-latest
+    needs: evaluate
+    if: |
+      inputs.require-approval == true &&
+      inputs.dry-run == false &&
+      needs.evaluate.outputs.passed == 'true'
+    environment:
+      name: ${{ inputs.environment }}
+    steps:
+      - name: Approval granted
+        run: |
+          echo "✓ Deployment approved for: ${{ inputs.cluster }}/${{ inputs.collection }}/${{ inputs.phase }}"
+          echo "Environment: ${{ inputs.environment }}"
+        shell: bash
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # Job 4: DEPLOY
+  # Executes the actual toolbelt deploy command.
+  # Skipped on dry-run and if evaluate failed.
+  # ════════════════════════════════════════════════════════════════════════════
+  deploy:
+    name: "Deploy | ${{ inputs.cluster }}/${{ inputs.collection }}/${{ inputs.phase }}"
+    runs-on: ubuntu-latest
+    needs: [setup, evaluate, approval-gate]
+    if: |
+      always() &&
+      inputs.dry-run == false &&
+      needs.evaluate.outputs.passed == 'true' &&
+      (needs.approval-gate.result == 'success' || needs.approval-gate.result == 'skipped')
+    outputs:
+      status: ${{ steps.deploy.outputs.DEPLOY_STATUS }}
+    steps:
+      - name: Checkout calling repository
+        uses: actions/checkout@v4
+
+      - name: Install mongosh + mongodb-toolbelt
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/setup@feat/mongodb-toolbelt-actions
+        with:
+          TOOLBELT_VERSION: ${{ inputs.toolbelt-version }}
+
+      - name: Execute deployment
+        id: deploy
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/deploy@feat/mongodb-toolbelt-actions
+        with:
+          ENVIRONMENT: ${{ inputs.environment }}
+          CLUSTER:     ${{ inputs.cluster }}
+          COLLECTION:  ${{ inputs.collection }}
+          PHASE:       ${{ inputs.phase }}
+        env:
+          ${{ needs.setup.outputs.cluster-secret-name }}: ${{ secrets[needs.setup.outputs.cluster-secret-name] }}
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # Job 5: ROLLBACK
+  # Automatically triggered when a migration-phase deployment fails.
+  # Queries current state and rolls back to last known-good migration.
+  # ════════════════════════════════════════════════════════════════════════════
+  rollback:
+    name: "Rollback | ${{ inputs.cluster }}/${{ inputs.collection }}"
+    runs-on: ubuntu-latest
+    needs: [setup, deploy]
+    if: |
+      always() &&
+      needs.deploy.result == 'failure' &&
+      inputs.phase == 'migration'
+    steps:
+      - name: Checkout calling repository
+        uses: actions/checkout@v4
+
+      - name: Install mongosh + mongodb-toolbelt
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/setup@feat/mongodb-toolbelt-actions
+        with:
+          TOOLBELT_VERSION: ${{ inputs.toolbelt-version }}
+
+      - name: Execute rollback
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/rollback@feat/mongodb-toolbelt-actions
+        with:
+          ENVIRONMENT: ${{ inputs.environment }}
+          CLUSTER:     ${{ inputs.cluster }}
+          COLLECTION:  ${{ inputs.collection }}
+        env:
+          ${{ needs.setup.outputs.cluster-secret-name }}: ${{ secrets[needs.setup.outputs.cluster-secret-name] }}
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # Job 6: NOTIFY
+  # Sends a Slack notification with the final outcome.
+  # Always runs (success, failure, or dry-run).
+  # ════════════════════════════════════════════════════════════════════════════
+  notify:
+    name: "Notify | ${{ inputs.cluster }}/${{ inputs.collection }}/${{ inputs.phase }}"
+    runs-on: ubuntu-latest
+    needs: [evaluate, deploy, rollback]
+    if: always()
+    steps:
+      - name: Determine outcome
+        id: outcome
+        run: |
+          DEPLOY="${{ needs.deploy.result }}"
+          ROLLBACK="${{ needs.rollback.result }}"
+          DRY_RUN="${{ inputs.dry-run }}"
+          EVAL="${{ needs.evaluate.result }}"
+
+          if [ "$DEPLOY" = "success" ]; then
+            echo "icon=green_circle"  >> "${GITHUB_OUTPUT}"
+            echo "msg=Deployment succeeded" >> "${GITHUB_OUTPUT}"
+          elif [ "$DEPLOY" = "failure" ] && [ "$ROLLBACK" = "success" ]; then
+            echo "icon=warning"       >> "${GITHUB_OUTPUT}"
+            echo "msg=Deployment FAILED — rolled back successfully" >> "${GITHUB_OUTPUT}"
+          elif [ "$DEPLOY" = "failure" ] && [ "$ROLLBACK" = "failure" ]; then
+            echo "icon=red_circle"    >> "${GITHUB_OUTPUT}"
+            echo "msg=CRITICAL: Deployment AND rollback FAILED — manual intervention required" >> "${GITHUB_OUTPUT}"
+          elif [ "$DRY_RUN" = "true" ] && [ "$EVAL" = "success" ]; then
+            echo "icon=white_check_mark" >> "${GITHUB_OUTPUT}"
+            echo "msg=Dry-run evaluation passed" >> "${GITHUB_OUTPUT}"
+          elif [ "$DRY_RUN" = "true" ] && [ "$EVAL" != "success" ]; then
+            echo "icon=x"             >> "${GITHUB_OUTPUT}"
+            echo "msg=Dry-run evaluation FAILED" >> "${GITHUB_OUTPUT}"
+          else
+            echo "icon=white_circle"  >> "${GITHUB_OUTPUT}"
+            echo "msg=No action taken" >> "${GITHUB_OUTPUT}"
+          fi
+        shell: bash
+
+      - name: Send Slack notification
+        if: env.SLACK_WEBHOOK_URL != ''
+        uses: slackapi/slack-github-action@v1.26.0
+        with:
+          payload: |
+            {
+              "text": ":${{ steps.outcome.outputs.icon }}: MongoDB Toolbelt: ${{ steps.outcome.outputs.msg }}",
+              "blocks": [
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": ":${{ steps.outcome.outputs.icon }}: *MongoDB Toolbelt*\n${{ steps.outcome.outputs.msg }}"
+                  }
+                },
+                {
+                  "type": "section",
+                  "fields": [
+                    { "type": "mrkdwn", "text": "*Repo:*\n${{ inputs.repo-name }}" },
+                    { "type": "mrkdwn", "text": "*Cluster:*\n`${{ inputs.cluster }}`" },
+                    { "type": "mrkdwn", "text": "*Collection:*\n`${{ inputs.collection }}`" },
+                    { "type": "mrkdwn", "text": "*Phase:*\n`${{ inputs.phase }}`" },
+                    { "type": "mrkdwn", "text": "*Environment:*\n`${{ inputs.environment }}`" },
+                    { "type": "mrkdwn", "text": "*Mode:*\n`${{ inputs.dry-run && 'dry-run' || 'deploy' }}`" }
+                  ]
+                },
+                {
+                  "type": "actions",
+                  "elements": [
+                    {
+                      "type": "button",
+                      "text": { "type": "plain_text", "text": "View Run" },
+                      "url": "${{ inputs.run-url }}"
+                    }
+                  ]
+                }
+              ]
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK
