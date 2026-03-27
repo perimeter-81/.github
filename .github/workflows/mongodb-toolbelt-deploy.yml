@@ -95,10 +95,10 @@ jobs:
       cluster-secret-name: ${{ steps.secret-name.outputs.name }}
     steps:
       - name: Checkout calling repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Install mongosh + mongodb-toolbelt
-        uses: perimeter-81/actions/actions/mongodb_toolbelt/setup@feat/mongodb-toolbelt-actions
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/setup@feat/mongodb-toolbelt-actions # zizmor: ignore[unpinned-uses]
         with:
           TOOLBELT_VERSION: ${{ inputs.toolbelt-version }}
 
@@ -149,16 +149,16 @@ jobs:
       passed: ${{ steps.evaluate.outputs.EVALUATE_PASSED }}
     steps:
       - name: Checkout calling repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Install mongosh + mongodb-toolbelt
-        uses: perimeter-81/actions/actions/mongodb_toolbelt/setup@feat/mongodb-toolbelt-actions
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/setup@feat/mongodb-toolbelt-actions # zizmor: ignore[unpinned-uses]
         with:
           TOOLBELT_VERSION: ${{ inputs.toolbelt-version }}
 
       - name: Run evaluation (validate + dry-run)
         id: evaluate
-        uses: perimeter-81/actions/actions/mongodb_toolbelt/evaluate@feat/mongodb-toolbelt-actions
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/evaluate@feat/mongodb-toolbelt-actions # zizmor: ignore[unpinned-uses]
         with:
           ENVIRONMENT:  ${{ inputs.environment }}
           CLUSTER:      ${{ inputs.cluster }}
@@ -172,7 +172,7 @@ jobs:
 
       - name: Upload rollback scripts as artifacts (PR only)
         if: inputs.pr-number != '' && always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rollback-${{ inputs.cluster }}-${{ inputs.collection }}-${{ inputs.phase }}-pr${{ inputs.pr-number }}
           path: db/**/migration/rollbacks/*.js
@@ -218,16 +218,16 @@ jobs:
       status: ${{ steps.deploy.outputs.DEPLOY_STATUS }}
     steps:
       - name: Checkout calling repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Install mongosh + mongodb-toolbelt
-        uses: perimeter-81/actions/actions/mongodb_toolbelt/setup@feat/mongodb-toolbelt-actions
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/setup@feat/mongodb-toolbelt-actions # zizmor: ignore[unpinned-uses]
         with:
           TOOLBELT_VERSION: ${{ inputs.toolbelt-version }}
 
       - name: Execute deployment
         id: deploy
-        uses: perimeter-81/actions/actions/mongodb_toolbelt/deploy@feat/mongodb-toolbelt-actions
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/deploy@feat/mongodb-toolbelt-actions # zizmor: ignore[unpinned-uses]
         with:
           ENVIRONMENT: ${{ inputs.environment }}
           CLUSTER:     ${{ inputs.cluster }}
@@ -251,15 +251,15 @@ jobs:
       inputs.phase == 'migration'
     steps:
       - name: Checkout calling repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Install mongosh + mongodb-toolbelt
-        uses: perimeter-81/actions/actions/mongodb_toolbelt/setup@feat/mongodb-toolbelt-actions
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/setup@feat/mongodb-toolbelt-actions # zizmor: ignore[unpinned-uses]
         with:
           TOOLBELT_VERSION: ${{ inputs.toolbelt-version }}
 
       - name: Execute rollback
-        uses: perimeter-81/actions/actions/mongodb_toolbelt/rollback@feat/mongodb-toolbelt-actions
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/rollback@feat/mongodb-toolbelt-actions # zizmor: ignore[unpinned-uses]
         with:
           ENVIRONMENT: ${{ inputs.environment }}
           CLUSTER:     ${{ inputs.cluster }}
@@ -309,7 +309,7 @@ jobs:
 
       - name: Send Slack notification
         if: env.SLACK_WEBHOOK_URL != ''
-        uses: slackapi/slack-github-action@v1.26.0
+        uses: slackapi/slack-github-action@70cd7be8e40a46e8b0eced40b0de447bdb42f68e # v1.26.0
         with:
           payload: |
             {

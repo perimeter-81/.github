@@ -54,13 +54,13 @@ jobs:
       has-changes: ${{ steps.detect.outputs.HAS_CHANGES }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           fetch-depth: 0    # required for accurate diff on PRs
 
       - name: Get changed files in db/ directory
         id: changed-files
-        uses: tj-actions/changed-files@v42
+        uses: tj-actions/changed-files@ac21d93904fb48e7f76ce4bd2a4d197f67e34abe # v42
         with:
           files: |
             db/**/init/**
@@ -72,7 +72,7 @@ jobs:
 
       - name: Build deployment matrix
         id: detect
-        uses: perimeter-81/actions/actions/mongodb_toolbelt/detect_changes@main
+        uses: perimeter-81/actions/actions/mongodb_toolbelt/detect_changes@main # zizmor: ignore[unpinned-uses]
         with:
           CHANGED_FILES: ${{ steps.changed-files.outputs.all_changed_files }}
 
