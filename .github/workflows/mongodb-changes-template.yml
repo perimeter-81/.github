@@ -48,7 +48,7 @@ on:
 jobs:
   # ── Step 1: Detect which db/ paths changed ─────────────────────────────────
   detect-changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.ACTIONS_RUNNER }}
     outputs:
       matrix:      ${{ steps.detect.outputs.MATRIX }}
       has-changes: ${{ steps.detect.outputs.HAS_CHANGES }}

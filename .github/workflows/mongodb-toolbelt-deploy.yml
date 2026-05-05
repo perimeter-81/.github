@@ -90,7 +90,7 @@ jobs:
   # ════════════════════════════════════════════════════════════════════════════
   setup:
     name: "Setup | ${{ inputs.cluster }}/${{ inputs.collection }}/${{ inputs.phase }}"
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.ACTIONS_RUNNER }}
     outputs:
       cluster-secret-name: ${{ steps.secret-name.outputs.name }}
     steps:
@@ -143,7 +143,7 @@ jobs:
   # ════════════════════════════════════════════════════════════════════════════
   evaluate:
     name: "Evaluate | ${{ inputs.cluster }}/${{ inputs.collection }}/${{ inputs.phase }}"
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.ACTIONS_RUNNER }}
     needs: setup
     outputs:
       passed: ${{ steps.evaluate.outputs.EVALUATE_PASSED }}
@@ -185,7 +185,7 @@ jobs:
   # ════════════════════════════════════════════════════════════════════════════
   approval-gate:
     name: "Approval Gate | ${{ inputs.environment }}"
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.ACTIONS_RUNNER }}
     needs: evaluate
     if: |
       inputs.require-approval == true &&
@@ -207,7 +207,7 @@ jobs:
   # ════════════════════════════════════════════════════════════════════════════
   deploy:
     name: "Deploy | ${{ inputs.cluster }}/${{ inputs.collection }}/${{ inputs.phase }}"
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.ACTIONS_RUNNER }}
     needs: [setup, evaluate, approval-gate]
     if: |
       always() &&
@@ -243,7 +243,7 @@ jobs:
   # ════════════════════════════════════════════════════════════════════════════
   rollback:
     name: "Rollback | ${{ inputs.cluster }}/${{ inputs.collection }}"
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.ACTIONS_RUNNER }}
     needs: [setup, deploy]
     if: |
       always() &&
@@ -274,7 +274,7 @@ jobs:
   # ════════════════════════════════════════════════════════════════════════════
   notify:
     name: "Notify | ${{ inputs.cluster }}/${{ inputs.collection }}/${{ inputs.phase }}"
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.ACTIONS_RUNNER }}
     needs: [evaluate, deploy, rollback]
     if: always()
     steps:
